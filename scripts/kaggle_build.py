@@ -78,12 +78,12 @@ env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), PYTHONUNBUFFERED="1")
 failed = []
 try:
     for cmd in COMMANDS:
-        extra = {}  # leading NAME=value tokens set environment variables for this command only
+        extra = dict()  # leading NAME=value tokens set environment variables for this command only
         while cmd and "=" in cmd[0] and cmd[0].split("=")[0].isupper():
             k, v = cmd[0].split("=", 1)
             extra[k], cmd = v, cmd[1:]
         try:
-            sh(sys.executable, "-m", "titikapi.cli", *cmd, cwd=ROOT, env={**env, **extra})
+            sh(sys.executable, "-m", "titikapi.cli", *cmd, cwd=ROOT, env=dict(env, **extra))
         except subprocess.CalledProcessError as e:
             failed.append(" ".join(cmd))
             print("FAILED", e, flush=True)
@@ -136,7 +136,7 @@ def stage_arrays(user: str) -> Path:
 
 
 def stage_kernel(
-    user: str, slug: str, commands: list[list[str]], gpu: bool = True, sources=()
+    user: str, slug: str, commands: list[list[str]], gpu: bool = True, sources=(), datasets=()
 ) -> Path:
     out = STAGE / slug
     shutil.rmtree(out, ignore_errors=True)
@@ -152,7 +152,7 @@ def stage_kernel(
         "is_private": True,
         "enable_gpu": gpu,
         "enable_internet": True,
-        "dataset_sources": [f"{user}/titikapi-arrays"],
+        "dataset_sources": [f"{user}/titikapi-arrays"] + [f"{user}/{d}" for d in datasets],
         "competition_sources": [],
         "kernel_sources": [f"{user}/{k}" for k in sources],
     }
@@ -172,6 +172,7 @@ def main() -> None:
     p.add_argument("--kernel", default="titikapi-train", help="kernel slug")
     p.add_argument("--cpu", action="store_true", help="no GPU (e.g. for LightGBM)")
     p.add_argument("--source-kernel", action="append", default=[], help="attach its output")
+    p.add_argument("--dataset", action="append", default=[], help="attach another dataset")
     p.add_argument("--skip-arrays", action="store_true", help="only rebuild the kernel")
     args = p.parse_args()
     user = kaggle_user()
@@ -183,7 +184,9 @@ def main() -> None:
         commands += [["train", "--name", name, *train_args], ["evaluate-model", "--name", name]]
     commands += [c.split() for c in args.cmd]
     commands = commands or [["train", "--name", "unet"], ["evaluate-model", "--name", "unet"]]
-    stage = stage_kernel(user, args.kernel, commands, not args.cpu, args.source_kernel)
+    stage = stage_kernel(
+        user, args.kernel, commands, not args.cpu, args.source_kernel, args.dataset
+    )
     print("staged", stage)
 
 
