@@ -174,6 +174,7 @@ def recalibrate(p, archive: Path, fire: FireState, issue: pd.Timestamp, exclude:
     settled = fire.dates[-1] - pd.Timedelta(days=REFRESH_DAYS)
     n = np.zeros((LEAD_DAYS, len(rc.CENTERS)))
     f = np.zeros_like(n)
+    days = np.zeros(LEAD_DAYS, int)
     for path in archive.glob("*.npz"):
         day = pd.Timestamp(path.stem)
         if day >= issue or day < issue - pd.Timedelta(days=ROLLING_WINDOW + LEAD_DAYS):
@@ -192,9 +193,10 @@ def recalibrate(p, archive: Path, fire: FireState, issue: pd.Timestamp, exclude:
             hn, hf = rc.histograms(static[lead - 1][None, None].astype(np.float32), y[None, None])
             n[lead - 1] += hn[0, 0]
             f[lead - 1] += hf[0, 0]
+            days[lead - 1] += 1
     params = np.full((LEAD_DAYS, 2), np.nan)
     for lead in range(LEAD_DAYS):
-        if f[lead].sum() >= rc.MIN_FIRES:
+        if f[lead].sum() >= rc.MIN_FIRES and days[lead] >= rc.MIN_DAYS:
             params[lead] = rc.fit(n[lead], f[lead])
     return rc.apply(np.asarray(p, np.float32)[None], params[None])[0], params
 

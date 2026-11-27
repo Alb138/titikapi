@@ -17,6 +17,7 @@ import numpy as np
 EDGES = np.linspace(-14.0, 6.0, 201)
 CENTERS = (EDGES[:-1] + EDGES[1:]) / 2
 MIN_FIRES = 50  # below this, keep the static calibration
+MIN_DAYS = 14  # settled issue days needed before refitting (a few days are weather-dominated)
 
 
 def logit(p: np.ndarray) -> np.ndarray:
@@ -68,7 +69,7 @@ def rolling_params(n: np.ndarray, f: np.ndarray, window: int) -> np.ndarray:
                 continue
             wn = cn[hi] - (cn[lo] if lo >= 0 else 0)
             wf = cf[hi] - (cf[lo] if lo >= 0 else 0)
-            if wf.sum() >= MIN_FIRES:
+            if wf.sum() >= MIN_FIRES and hi + 1 - max(lo + 1, 0) >= min(MIN_DAYS, window):
                 out[d, lead - 1] = fit(wn, wf)
     return out
 
