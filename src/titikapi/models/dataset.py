@@ -148,10 +148,16 @@ class Arrays:
         def ld(name):
             return np.load(path / f"{name}.npy", mmap_mode="r")
 
-        return cls(
+        from titikapi.config import FIRE_ARRAYS
+
+        arrays = cls(
             time=pd.DatetimeIndex(np.load(path / "time.npy")),
             **{k: ld(k) for k in cls.__dataclass_fields__ if k != "time"},
         )
+        if FIRE_ARRAYS:  # another sensor's fire record (see config.FIRE_ARRAYS)
+            for k in ("fire_on", "fire_count", "frp_log", "days_since"):
+                setattr(arrays, k, np.load(Path(FIRE_ARRAYS) / f"{k}.npy", mmap_mode="r"))
+        return arrays
 
     @property
     def n_grid_channels(self) -> int:

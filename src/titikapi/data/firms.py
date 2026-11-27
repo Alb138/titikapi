@@ -211,10 +211,10 @@ def load_api_detections(year: int, last_day, grid: Grid, sp_archives: list[Path]
 
 
 def load_detections(
-    years: range, grid: Grid, last_day=None, sat: str = "viirs-snpp"
+    years: range, grid: Grid, last_day=None, sat: str = "viirs-snpp", exclude=None
 ) -> pd.DataFrame:
     """Cleaned detections: yearly archives up to ARCHIVE_LAST_YEAR (downloads missing years),
-    the area API after that."""
+    the area API after that. `exclude`: (K, 2) lon/lat of persistent heat sources to drop."""
     parts, archives = [], []
     for year in years:
         if year <= ARCHIVE_LAST_YEAR:
@@ -222,17 +222,24 @@ def load_detections(
             det = clean_detections(read_firms_csv(archives[-1]), grid)
         else:
             det = load_api_detections(year, last_day or pd.Timestamp(year, 12, 31), grid, archives)
+        if exclude is not None and len(det):
+            from scipy.spatial import cKDTree
+
+            dist, _ = cKDTree(exclude).query(det[["lon", "lat"]].to_numpy(), k=1)
+            det = det.loc[dist > STATIC_SOURCE_RADIUS]
         parts.append(det.astype({"row": np.int16, "col": np.int16}).drop(columns=["lon", "lat"]))
     return pd.concat(parts, ignore_index=True)
 
 
-def build_fire_cube(years: range, out: Path, grid: Grid, first_day=None, last_day=None) -> Path:
+def build_fire_cube(
+    years: range, out: Path, grid: Grid, first_day=None, last_day=None, exclude=None
+) -> Path:
     """Write daily fire grids for `years` (up to `last_day`) to a Zarr store, one year at a time.
 
     All detections are loaded first because a night overpass in one year's file can fall on
     1 January of the next year in local time.
     """
-    det = load_detections(years, grid, last_day)
+    det = load_detections(years, grid, last_day, exclude=exclude)
     for i, year in enumerate(years):
         start = pd.Timestamp(year, 1, 1)
         if i == 0 and first_day is not None:

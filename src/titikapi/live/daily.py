@@ -16,7 +16,7 @@ from titikapi.config import DATA_DIR
 LIVE_REPO = os.environ.get("TITIKAPI_LIVE_REPO", "Alb138/titikapi-live")  # dataset: state + outputs
 BUNDLE_REPO = os.environ.get("TITIKAPI_BUNDLE_REPO", "Alb138/titikapi-model")  # models + statics
 WORK = DATA_DIR / "live"
-KEEP_ARCHIVE_DAYS = 14  # forecasts older than this are fully scored; no need to download them
+KEEP_ARCHIVE_DAYS = 75  # covers the rolling-calibration window (60 days) plus 7 leads
 
 
 def pull(work: Path = WORK) -> None:
@@ -78,6 +78,9 @@ def run(issue: dt.date, work: Path = WORK) -> dict:
     probs = forecast(b, a)
     archive = live / "archive" / "forecasts"
     archive.mkdir(parents=True, exist_ok=True)
+    probs["static"] = probs[FINAL].copy()
+    probs[FINAL], params = publish.recalibrate(probs["static"], archive, fire, issue, b.industrial)
+    print(f"rolling calibration (a, b) day 1 / day 7: {params[0].round(3)} / {params[-1].round(3)}")
     publish.save_archive(probs, archive / f"{issue.date()}.npz")
     scores = publish.score_archive(archive, fire, live / "scores.csv", exclude=b.industrial)
     scores.to_csv(live / "scores.csv", index=False)

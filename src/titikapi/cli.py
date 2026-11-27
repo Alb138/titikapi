@@ -16,8 +16,16 @@ def build_fire(args: argparse.Namespace) -> None:
 
     CUBE_DIR.mkdir(parents=True, exist_ok=True)
     years = range(args.start_year, args.end_year + 1)
+    exclude = None
+    if not args.keep_persistent:
+        from titikapi.data.industrial import persistent_from_archives
+
+        src = persistent_from_archives()
+        src.to_csv(CUBE_DIR / "persistent_sources.csv", index=False)
+        exclude = src[["lon", "lat"]].to_numpy()
+        print(f"dropping detections at {len(src)} persistent heat sources", flush=True)
     out = build_fire_cube(
-        years, CUBE_DIR / "fire.zarr", Grid(), first_day=FIRST_DAY, last_day=args.last_day
+        years, CUBE_DIR / "fire.zarr", Grid(), FIRST_DAY, args.last_day, exclude=exclude
     )
     print(f"wrote {out}")
 
@@ -148,6 +156,7 @@ def train_model(args: argparse.Namespace) -> None:
         dropout=args.dropout,
         patience=args.patience,
         crop=args.crop,
+        init=args.init_from,
     )
     train(_issue_days("train"), _issue_days("val"), cfg, name=args.name)
 
@@ -162,13 +171,42 @@ def evaluate_model(args: argparse.Namespace) -> None:
     from titikapi.models.train import predict_logits as predict
 
     run = MODELS_DIR / args.name
+    name = args.name
+    if args.as_name:  # e.g. score an S-NPP model on NOAA-20 without overwriting its files
+        import shutil
+
+        shutil.copytree(run, MODELS_DIR / args.as_name, dirs_exist_ok=True)
+        run, name = MODELS_DIR / args.as_name, args.as_name
     cfg = TrainConfig(**json.loads((run / "config.json").read_text()))
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     a = Arrays.load(ARRAYS_DIR)
     model = build_model(a, cfg).to(device)
     model.load_state_dict(torch.load(run / "best.pt", weights_only=True, map_location=device))
     _calibrate_and_report(
-        args.name, a, args.splits, lambda idx: predict(model, ARRAYS_DIR, idx, cfg, device)
+        name, a, args.splits, lambda idx: predict(model, ARRAYS_DIR, idx, cfg, device)
+    )
+
+
+def score_lgbm(args: argparse.Namespace) -> None:
+    """Recalibrate and score saved LightGBM boosters (no retraining) under a new name."""
+    import shutil
+
+    import lightgbm as lgb
+
+    from titikapi.config import LEAD_DAYS
+    from titikapi.models import lgbm
+    from titikapi.models.dataset import ARRAYS_DIR, Arrays
+    from titikapi.models.train import MODELS_DIR
+
+    shutil.copytree(MODELS_DIR / args.name, MODELS_DIR / args.as_name, dirs_exist_ok=True)
+    boosters = [
+        lgb.Booster(model_file=str(MODELS_DIR / args.name / f"lead{d}.txt"))
+        for d in range(1, LEAD_DAYS + 1)
+    ]
+    a = Arrays.load(ARRAYS_DIR)
+    fb = lgbm.FeatureBuilder(a)
+    _calibrate_and_report(
+        args.as_name, a, ["val", "test"], lambda idx: lgbm.predict_raw(boosters, fb, idx)
     )
 
 
@@ -344,6 +382,59 @@ def live_replay(args: argparse.Namespace) -> None:
         print(rel.round(4).to_string(index=False))
 
 
+def evaluate_recalibration(args: argparse.Namespace) -> None:
+    """Static vs rolling recalibration of a model's saved val+test probabilities."""
+    import pandas as pd
+
+    from titikapi.config import ROOT
+    from titikapi.models import calibration as rc
+    from titikapi.models.dataset import ARRAYS_DIR, Arrays
+    from titikapi.models.train import MODELS_DIR
+
+    a = Arrays.load(ARRAYS_DIR)
+    run = MODELS_DIR / args.name
+    idx = np.concatenate([np.load(run / f"idx_{s}.npy") for s in ("val", "test")])
+    p = np.concatenate([np.load(run / f"probs_{s}.npy") for s in ("val", "test")])  # float16
+    y = np.stack([[np.asarray(a.fire_on[t + d]) for d in range(1, 8)] for t in idx])
+    split = np.where(np.isin(idx, np.load(run / "idx_val.npy")), "val", "test")
+    season = (split == "test") & (a.time[idx] >= "2026-08-01")
+    n, f = rc.histograms(p, y)
+    rows = []
+    for w in [0, *args.windows]:  # 0 = static calibration only
+        params = rc.rolling_params(n, f, w) if w else np.full((len(idx), 7, 2), np.nan)
+        sq = np.zeros((len(idx), 7))
+        top_p = np.zeros((len(idx), 7))
+        top_y = np.zeros((len(idx), 7))
+        top_n = np.zeros((len(idx), 7))
+        for d in range(len(idx)):
+            q = rc.apply(p[d][None].astype(np.float32), params[d][None])[0]
+            sq[d] = ((q - y[d]) ** 2).mean(1)
+            hi = q >= 0.3
+            top_p[d], top_y[d], top_n[d] = (q * hi).sum(1), (y[d] * hi).sum(1), hi.sum(1)
+        for name, m in (
+            ("val", split == "val"),
+            ("test", split == "test"),
+            ("2026 season", season),
+        ):
+            for lead in (1, 7):
+                L = lead - 1
+                rows.append(
+                    {
+                        "window": w or "static",
+                        "period": name,
+                        "lead": lead,
+                        "brier": sq[m, L].mean(),
+                        "forecast_when_30%+": top_p[m, L].sum() / max(top_n[m, L].sum(), 1),
+                        "observed_when_30%+": top_y[m, L].sum() / max(top_n[m, L].sum(), 1),
+                    }
+                )
+    df = pd.DataFrame(rows)
+    df.to_csv(ROOT / "reports" / f"recalibration_{args.name}.csv", index=False)
+    with pd.option_context("display.width", 160):
+        print(df.pivot_table(index=["period", "lead"], columns="window", values="brier").round(5))
+        print(df[df.period == "2026 season"].round(3).to_string(index=False))
+
+
 def _calibrate_and_report(name: str, a, splits, predict) -> None:
     """Fit per-lead Platt scaling on validation logits, then score each split against the
     baselines. Saves probs/idx to models/<name>/ and reports/<name>_<split>.csv."""
@@ -408,12 +499,19 @@ def main() -> None:
     p.add_argument("--dropout", type=float, default=0.1)
     p.add_argument("--patience", type=int, default=6)
     p.add_argument("--crop", type=int, default=0, help="train on random crop x crop windows")
+    p.add_argument("--init-from", default="", help="fine-tune from models/<name>/best.pt")
     p.set_defaults(func=train_model)
 
     p = sub.add_parser("evaluate-model", help="calibrate on val, score val/test vs baselines")
     p.add_argument("--name", default="unet")
+    p.add_argument("--as", dest="as_name", help="save calibration/scores under this name")
     p.add_argument("--splits", nargs="+", default=["val", "test"])
     p.set_defaults(func=evaluate_model)
+
+    p = sub.add_parser("score-lgbm", help="recalibrate + score saved LightGBM boosters")
+    p.add_argument("--name", default="lgbm")
+    p.add_argument("--as", dest="as_name", required=True)
+    p.set_defaults(func=score_lgbm)
 
     p = sub.add_parser("evaluate-ensemble", help="average saved model probabilities and score")
     p.add_argument("--name", required=True)
@@ -435,6 +533,11 @@ def main() -> None:
     p.add_argument("--start", default="2026-08-01")
     p.add_argument("--end", default="2026-10-24")
     p.set_defaults(func=live_replay)
+
+    p = sub.add_parser("evaluate-recalibration", help="static vs rolling recalibration")
+    p.add_argument("--name", default="ens_mix")
+    p.add_argument("--windows", type=int, nargs="+", default=[30, 60, 90])
+    p.set_defaults(func=evaluate_recalibration)
 
     p = sub.add_parser("sensor-transfer", help="S-NPP vs NOAA-20 agreement and model transfer")
     p.add_argument("--unet", default="unet_reg")
@@ -481,6 +584,9 @@ def main() -> None:
     p.add_argument("--start-year", type=int, default=FIRST_DAY.year)
     p.add_argument("--end-year", type=int, default=2025)
     p.add_argument("--last-day", help="YYYY-MM-DD: stop here (e.g. where ERA5 ends)")
+    p.add_argument(
+        "--keep-persistent", action="store_true", help="keep flares/mines/volcano detections"
+    )
     p.set_defaults(func=build_fire)
 
     p = sub.add_parser(

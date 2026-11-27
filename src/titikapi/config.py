@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -52,6 +53,17 @@ SPLITS = {
     "val": (dt.date(2021, 1, 1), dt.date(2022, 12, 31)),
     "test": (dt.date(2023, 1, 1), dt.date(2026, 12, 31)),
 }
+
+# Another sensor's fire record (e.g. NOAA-20) can stand in for S-NPP: TITIKAPI_FIRE_ARRAYS points at
+# a folder with fire_on / fire_count / frp_log / days_since .npy files on the same time axis, and
+# TITIKAPI_TRAIN_START / TITIKAPI_DATA_END clamp the splits to the days that sensor covers.
+FIRE_ARRAYS = os.environ.get("TITIKAPI_FIRE_ARRAYS")
+if os.environ.get("TITIKAPI_TRAIN_START"):
+    _s = dt.date.fromisoformat(os.environ["TITIKAPI_TRAIN_START"])
+    SPLITS["train"] = (max(_s, SPLITS["train"][0]), SPLITS["train"][1])
+if os.environ.get("TITIKAPI_DATA_END"):
+    _e = dt.date.fromisoformat(os.environ["TITIKAPI_DATA_END"])
+    SPLITS = {k: (a, min(b, _e)) for k, (a, b) in SPLITS.items()}
 
 LEAD_DAYS = 7  # forecast horizon (days ahead)
 FIRE_HISTORY_DAYS = 14  # past days of fire activity fed to the model

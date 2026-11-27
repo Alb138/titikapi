@@ -36,6 +36,7 @@ class TrainConfig:
     amp: bool = True
     seed: int = 0
     crop: int = 0  # >0: train on random crop x crop windows (augmentation); 0 = whole region
+    init: str = ""  # fine-tune: start from models/<init>/best.pt
 
 
 def build_model(a: Arrays, cfg: TrainConfig) -> FireUNet:
@@ -97,6 +98,11 @@ def train(
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     a = Arrays.load(path)
     model = build_model(a, cfg).to(device)
+    if cfg.init:
+        state = torch.load(
+            MODELS_DIR / cfg.init / "best.pt", map_location=device, weights_only=True
+        )
+        model.load_state_dict(state)
     n_params = sum(p.numel() for p in model.parameters())
     opt = torch.optim.AdamW(model.parameters(), lr=cfg.lr, weight_decay=cfg.weight_decay)
     loader = _loader(path, train_idx, cfg, shuffle=True)

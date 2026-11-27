@@ -49,6 +49,18 @@ def persistent_sources(det: pd.DataFrame) -> pd.DataFrame:
     return b.loc[keep, ["lat", "lon", "detections"]].reset_index(drop=True)
 
 
+def persistent_from_archives() -> pd.DataFrame:
+    """Persistent sources from every science-quality FIRMS file on disk (all satellites)."""
+    from titikapi.config import RAW_DIR
+
+    files = sorted((RAW_DIR / "firms").glob("viirs-*_Indonesia.csv"))
+    files += sorted((RAW_DIR / "firms" / "api").glob("VIIRS_*_SP_*.csv"))
+    cols = ["longitude", "latitude", "acq_date", "confidence"]
+    sp = pd.concat([pd.read_csv(f, usecols=cols, dtype={"confidence": str}) for f in files])
+    sp = sp[sp["confidence"].str.lower().isin({"n", "h"})]
+    return persistent_sources(sp)
+
+
 def industrial_cells(det: pd.DataFrame, sources: pd.DataFrame, mask: np.ndarray) -> np.ndarray:
     """(N land cells,) bool: cells where persistent sources produce most of the detections."""
     grid = Grid()

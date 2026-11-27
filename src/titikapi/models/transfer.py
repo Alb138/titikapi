@@ -23,11 +23,11 @@ NOAA20 = "viirs-jpss1"  # FIRMS archive name for NOAA-20 (JPSS-1); VIIRS data fr
 QUIET_DAYS = 14
 
 
-def sensor_arrays(a: Arrays, years: range, sat: str = NOAA20) -> Arrays:
+def sensor_arrays(a: Arrays, years: range, sat: str = NOAA20, exclude=None) -> Arrays:
     """A copy of `a` whose fire channels (on, count, FRP, days since fire) come from `sat`,
     built exactly as build_arrays does for S-NPP. Days outside `years` are left fire-free."""
     grid = Grid()
-    det = load_detections(years, grid, sat=sat)
+    det = load_detections(years, grid, sat=sat, exclude=exclude)
     count = np.zeros(a.fire_on.shape, np.uint8)
     frp = np.zeros(a.fire_on.shape, np.float16)
     for year in years:  # one year at a time keeps the dense daily grids small

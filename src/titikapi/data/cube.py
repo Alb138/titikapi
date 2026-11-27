@@ -41,6 +41,16 @@ def load_static(cube_dir: Path = CUBE_DIR) -> xr.Dataset:
 
 
 def load_fire_matrix(cube_dir: Path = CUBE_DIR) -> FireMatrix:
+    from titikapi.config import FIRE_ARRAYS
+
+    if FIRE_ARRAYS:  # another sensor's record, on the model arrays' time axis
+        arr = cube_dir / "arrays"
+        return FireMatrix(
+            time=pd.DatetimeIndex(np.load(arr / "time.npy")),
+            on=np.load(Path(FIRE_ARRAYS) / "fire_on.npy"),
+            mask=np.load(arr / "mask.npy"),
+            province=np.load(arr / "province.npy"),
+        )
     static = load_static(cube_dir)
     mask = static["mask"].values
     fire = xr.open_zarr(cube_dir / "fire.zarr", consolidated=False)

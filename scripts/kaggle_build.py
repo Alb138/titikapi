@@ -67,14 +67,23 @@ for marker in glob.glob("/kaggle/input/**/models/*/calibration.json", recursive=
         shutil.copytree(model_dir, ROOT / "models" / model_dir.name)
         print("attached model", model_dir.name, flush=True)
 
+# another sensor's fire arrays (a dataset with fire_on.npy but no weather.npy)
+for f in glob.glob("/kaggle/input/**/fire_on.npy", recursive=True):
+    if not (Path(f).parent / "weather.npy").exists():
+        shutil.copytree(Path(f).parent, cube / "arrays_noaa20", dirs_exist_ok=True)
+
 if shutil.which("nvidia-smi"):
     sh("nvidia-smi")
 env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), PYTHONUNBUFFERED="1")
 failed = []
 try:
     for cmd in COMMANDS:
+        extra = {}  # leading NAME=value tokens set environment variables for this command only
+        while cmd and "=" in cmd[0] and cmd[0].split("=")[0].isupper():
+            k, v = cmd[0].split("=", 1)
+            extra[k], cmd = v, cmd[1:]
         try:
-            sh(sys.executable, "-m", "titikapi.cli", *cmd, cwd=ROOT, env=env)
+            sh(sys.executable, "-m", "titikapi.cli", *cmd, cwd=ROOT, env={**env, **extra})
         except subprocess.CalledProcessError as e:
             failed.append(" ".join(cmd))
             print("FAILED", e, flush=True)

@@ -156,8 +156,47 @@ def save_archive(probs: dict, path: Path) -> None:
     np.savez_compressed(
         path,
         final=probs[FINAL].astype(np.float16),
+        static=probs.get("static", probs[FINAL]).astype(np.float16),
         persistence=probs["persistence"].astype(np.float16),
     )
+
+
+ROLLING_WINDOW = 60  # days of settled forecasts used to refit the calibration
+
+
+def recalibrate(p, archive: Path, fire: FireState, issue: pd.Timestamp, exclude: np.ndarray):
+    """Rolling recalibration of today's (7, N) statically calibrated probabilities, refitted on
+    the settled outcomes of the last ROLLING_WINDOW days of archived forecasts. Monotone within
+    a day and lead, so rankings (PR-AUC, top-5%) are unchanged. Returns (probs, params)."""
+    from titikapi.models import calibration as rc
+
+    pos = {d: i for i, d in enumerate(fire.dates)}
+    settled = fire.dates[-1] - pd.Timedelta(days=REFRESH_DAYS)
+    n = np.zeros((LEAD_DAYS, len(rc.CENTERS)))
+    f = np.zeros_like(n)
+    for path in archive.glob("*.npz"):
+        day = pd.Timestamp(path.stem)
+        if day >= issue or day < issue - pd.Timedelta(days=ROLLING_WINDOW + LEAD_DAYS):
+            continue
+        z = np.load(path)
+        static = z["static"] if "static" in z.files else z["final"]
+        for lead in range(1, LEAD_DAYS + 1):
+            target = day + pd.Timedelta(days=lead)
+            if (
+                target > settled
+                or target not in pos
+                or day < issue - pd.Timedelta(days=ROLLING_WINDOW + lead)
+            ):
+                continue
+            y = (fire.count[pos[target]] > 0) & ~exclude
+            hn, hf = rc.histograms(static[lead - 1][None, None].astype(np.float32), y[None, None])
+            n[lead - 1] += hn[0, 0]
+            f[lead - 1] += hf[0, 0]
+    params = np.full((LEAD_DAYS, 2), np.nan)
+    for lead in range(LEAD_DAYS):
+        if f[lead].sum() >= rc.MIN_FIRES:
+            params[lead] = rc.fit(n[lead], f[lead])
+    return rc.apply(np.asarray(p, np.float32)[None], params[None])[0], params
 
 
 def score_archive(
@@ -190,6 +229,8 @@ def score_archive(
                 row[f"{name}_ap"] = average_precision(y, p)
                 row[f"{name}_top5"] = topk_coverage(y[None], p[None]) if y.any() else np.nan
                 row[f"{name}_brier"] = brier(y, p)
+            if "static" in z.files:  # rolling vs static calibration, compared live
+                row["static_brier"] = brier(y, z["static"][lead - 1].astype(np.float32))
             # calibration: per probability bin, cells / summed forecast / fires (pooled later)
             p = z["final"][lead - 1].astype(np.float64)
             k = np.digitize(p, REL_EDGES[1:-1])
@@ -231,7 +272,9 @@ def scorecard(scores: pd.DataFrame, today: pd.Timestamp) -> dict:
                     # Brier is a mean over all cells, so every day counts equally
                     **{
                         f"{m}_brier": round(float(d.loc[d["lead"] == lead, f"{m}_brier"].mean()), 5)
-                        for m in ("final", "persistence")
+                        for m in ("final", "static", "persistence")
+                        if f"{m}_brier" in d
+                        and d.loc[d["lead"] == lead, f"{m}_brier"].notna().any()
                     },
                 }
             )
