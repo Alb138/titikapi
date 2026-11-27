@@ -67,11 +67,22 @@ def make_bundle(out: Path, unets=UNET_MEMBERS, lgbm: str = "lgbm") -> Path:
     rates = {str(lead): r.tolist() for lead, r in pers.rate.items()}
     (out / "persistence.json").write_text(json.dumps(rates, indent=1))
 
-    # flagged static sources (type > 0) from every science-quality file on disk
+    # static heat sources from every science-quality file on disk: FIRMS-flagged (type > 0)
+    # plus persistent ones (flares, coal mines, volcanoes) that FIRMS labels as vegetation
+    from titikapi.data import industrial
+
     files = sorted((RAW_DIR / "firms").glob("viirs-*_Indonesia.csv"))
     files += sorted((RAW_DIR / "firms" / "api").glob("VIIRS_*_SP_*.csv"))
-    flagged = [pd.read_csv(f, usecols=["longitude", "latitude", "type"]) for f in files]
-    np.save(out / "static_sources.npy", firms.static_source_points(flagged))
+    cols = ["longitude", "latitude", "acq_date", "type", "confidence"]
+    sp = pd.concat([pd.read_csv(f, usecols=cols, dtype={"confidence": str}) for f in files])
+    sp = sp[sp["confidence"].str.lower().isin(firms.KEEP_CONFIDENCE)]
+    persistent = industrial.persistent_sources(sp)
+    points = np.vstack(
+        [firms.static_source_points([sp]), np.round(persistent[["lon", "lat"]].to_numpy(), 4)]
+    )
+    np.save(out / "static_sources.npy", np.unique(points, axis=0))
+    ind = industrial.industrial_cells(sp, persistent, np.load(ARRAYS_DIR / "mask.npy"))
+    np.save(out / "arrays" / "industrial.npy", ind)
 
     meta = {
         "final_model": FINAL,
@@ -79,6 +90,8 @@ def make_bundle(out: Path, unets=UNET_MEMBERS, lgbm: str = "lgbm") -> Path:
         "splits": SPLITS,
         "live_sensor": "VIIRS NOAA-20 (S-NPP, the training sensor, retired 2026-11-02)",
         "static_source_files": [f.name for f in files],
+        "persistent_sources": len(persistent),
+        "industrial_cells": int(ind.sum()),
     }
     (out / "meta.json").write_text(json.dumps(meta, indent=1, default=str))
     return out
@@ -94,5 +107,7 @@ class Bundle:
         rates = json.loads((self.path / "persistence.json").read_text())
         self.persistence = {int(k): np.asarray(v, np.float32) for k, v in rates.items()}
         self.static_sources = np.load(self.path / "static_sources.npy")
+        ind = arr / "industrial.npy"  # cells dominated by persistent heat sources: not forecast
+        self.industrial = np.load(ind) if ind.exists() else np.zeros(self.mask.sum(), bool)
         self.meta = json.loads((self.path / "meta.json").read_text())
         self.models = self.path / "models"

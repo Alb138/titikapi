@@ -105,6 +105,8 @@ def forecast(b: Bundle, a: Arrays) -> dict[str, np.ndarray]:
     )
     out[FINAL] = _calibrated(b.models / FINAL, _logit((out["ens_unet"] + out["lgbm"]) / 2))
     out["persistence"] = persistence(b, a)
+    for p in out.values():  # industrial heat is not fire risk
+        p[:, b.industrial] = 0.0
     return out
 
 

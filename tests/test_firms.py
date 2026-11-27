@@ -75,3 +75,27 @@ def test_drop_static_sources_removes_only_flagged_locations():
     )
     kept = drop_static_sources(nrt, pts)
     assert kept["longitude"].tolist() == [101.02, 102.0]  # 2 km away and a vegetation fire stay
+
+
+@pytest.mark.skipif(
+    not __import__("titikapi.models.dataset", fromlist=["ARRAYS_DIR"])
+    .ARRAYS_DIR.joinpath("mask.npy")
+    .exists(),
+    reason="needs data/cube/arrays",
+)
+def test_persistent_sources_and_industrial_cells():
+    import numpy as np
+    import pandas as pd
+
+    from titikapi.data.industrial import industrial_cells, persistent_sources
+    from titikapi.models.dataset import ARRAYS_DIR
+
+    months = [f"{y}-{m:02d}-15" for y in (2019, 2020, 2021) for m in range(1, 13)]  # 36 year-months
+    flare = pd.DataFrame({"latitude": -1.27, "longitude": 116.83, "acq_date": months * 3})
+    burn = pd.DataFrame({"latitude": -1.20, "longitude": 116.90, "acq_date": ["2019-09-10"] * 40})
+    src = persistent_sources(pd.concat([flare, burn]))
+    assert len(src) == 1 and abs(src.lat[0] + 1.27) < 1e-6  # the seasonal burn is not persistent
+
+    mask = np.load(ARRAYS_DIR / "mask.npy")
+    ind = industrial_cells(pd.concat([flare, burn]), src, mask)
+    assert ind.sum() == 1  # 108 flare detections vs 40 vegetation ones in the same cell

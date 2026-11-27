@@ -43,6 +43,9 @@ def risk_png(b: Bundle, p: np.ndarray, path: Path) -> None:
     g[b.mask] = p
     rgba = FIRE_CMAP(LogNorm(*PNG_NORM, clip=True)(np.maximum(g, PNG_NORM[0])))
     rgba[..., 3] = np.where(b.mask, 0.85, 0.0)
+    ind = np.zeros(b.mask.shape, bool)
+    ind[b.mask] = b.industrial
+    rgba[ind] = (0.55, 0.6, 0.62, 0.7)  # grey: industrial site, not forecast
     Image.fromarray((rgba * 255).astype(np.uint8), "RGBA").save(path, optimize=True)
 
 
@@ -100,8 +103,28 @@ def forecast_json(b: Bundle, issue: pd.Timestamp, probs: dict, sensor_day: pd.Ti
             [grid.lon_min, grid.lat_min],
         ],
         "png_norm": {"type": "log", "min": PNG_NORM[0], "max": PNG_NORM[1]},
+        "grid": {
+            "lon_min": grid.lon_min,
+            "lat_max": grid.lat_max,
+            "res": grid.res,
+            "nx": int(b.mask.shape[1]),
+            "ny": int(b.mask.shape[0]),
+        },
+        "probs_bin": "uint8 [lead][row][col], north first: 0 = sea, 255 = industrial site, "
+        "else p = 1e-4 * 10^(4 * (v - 1) / 253)",
+        "industrial_cells": int(b.industrial.sum()),
         "leads": leads,
     }
+
+
+def probs_bin(b: Bundle, p: np.ndarray, path: Path) -> None:
+    """Compact per-cell probabilities for the website's hover readout (format in forecast.json)."""
+    ny, nx = b.mask.shape
+    out = np.zeros((len(p), ny, nx), np.uint8)
+    v = 1 + np.round(253 * np.log10(np.clip(p, 1e-4, 1.0) / 1e-4) / 4)
+    v[:, b.industrial] = 255
+    out[:, b.mask] = v.astype(np.uint8)
+    path.write_bytes(out.tobytes())
 
 
 def observed_geojson(b: Bundle, fire: FireState, days: int = 3) -> dict:
@@ -110,7 +133,7 @@ def observed_geojson(b: Bundle, fire: FireState, days: int = 3) -> dict:
     feats = []
     for ago in range(days):
         t = len(fire.dates) - 1 - ago
-        for i in np.flatnonzero(fire.count[t]):
+        for i in np.flatnonzero((fire.count[t] > 0) & ~b.industrial):
             feats.append(
                 {
                     "type": "Feature",
@@ -137,7 +160,9 @@ def save_archive(probs: dict, path: Path) -> None:
     )
 
 
-def score_archive(archive: Path, fire: FireState, scores_csv: Path) -> pd.DataFrame:
+def score_archive(
+    archive: Path, fire: FireState, scores_csv: Path, exclude: np.ndarray | None = None
+) -> pd.DataFrame:
     """Score every (forecast, lead) whose target day is now observed and not yet scored.
     One row per issue date x lead: AP and top-5% coverage for the model and persistence."""
     try:
@@ -157,6 +182,8 @@ def score_archive(archive: Path, fire: FireState, scores_csv: Path) -> pd.DataFr
             if (f.stem, lead) in done or target not in pos or late:
                 continue
             y = fire.count[pos[target]] > 0
+            if exclude is not None:
+                y = y & ~exclude
             row = {"issue_date": f.stem, "lead": lead, "target_date": target, "fires": int(y.sum())}
             for name in ("final", "persistence"):
                 p = z[name][lead - 1].astype(np.float32)
@@ -256,6 +283,7 @@ def write_latest(out: Path, b: Bundle, issue, probs, fire: FireState, scores: pd
     latest.mkdir(parents=True, exist_ok=True)
     for d in range(LEAD_DAYS):
         risk_png(b, probs[FINAL][d], latest / f"risk_d{d + 1}.png")
+    probs_bin(b, probs[FINAL], latest / "probs.bin")
     (latest / "forecast.json").write_text(
         json.dumps(forecast_json(b, issue, probs, fire.dates[-1]))
     )

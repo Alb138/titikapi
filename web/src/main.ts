@@ -16,6 +16,7 @@ type Forecast = {
   issue_date: string;
   fire_data_through: string;
   png_bounds: [number, number][];
+  grid?: { lon_min: number; lat_max: number; res: number; nx: number; ny: number };
   leads: Lead[];
 };
 type LeadScore = {
@@ -109,22 +110,52 @@ function addForecastLayers(f: Forecast, observed: FeatureCollection) {
     beforeLabels,
   );
 
-  const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 8 });
-  map.on("mousemove", "fires", (e) => {
-    const p = e.features?.[0]?.properties as { date: string; detections: number; province: string };
-    if (!p) return;
-    map.getCanvas().style.cursor = "pointer";
-    const n = Number(p.detections);
-    popup
-      .setLngLat(e.lngLat)
-      .setHTML(`Hotspot seen ${dayLong(p.date)}<br>${n} detection${n === 1 ? "" : "s"}, ${p.province}`)
-      .addTo(map);
-  });
-  map.on("mouseleave", "fires", () => {
-    map.getCanvas().style.cursor = "";
-    popup.remove();
-  });
+  attachHover(f);
 }
+
+// ------------------------------------------------------------------ hover readout
+
+let probs: Uint8Array | null = null; // see forecast.json "probs_bin" for the encoding
+let currentLead = 1;
+
+const fmtChance = (p: number) =>
+  p < 0.001 ? "under 0.1%" : p < 0.01 ? `${(p * 100).toFixed(1)}%` : `${Math.round(p * 100)}%`;
+
+function riskAt(f: Forecast, lng: number, lat: number): string | null {
+  const g = f.grid;
+  if (!probs || !g) return null;
+  const row = Math.floor((g.lat_max - lat) / g.res);
+  const col = Math.floor((lng - g.lon_min) / g.res);
+  if (row < 0 || row >= g.ny || col < 0 || col >= g.nx) return null;
+  const v = probs[(currentLead - 1) * g.ny * g.nx + row * g.nx + col];
+  if (v === 0) return null;
+  if (v === 255) return "Industrial site (mine, refinery or gas flare): its heat isn't fire risk, so it isn't forecast.";
+  const p = 1e-4 * 10 ** ((4 * (v - 1)) / 253);
+  return `Chance of a hotspot on ${dayShort(f.leads[currentLead - 1].date)}: <strong>${fmtChance(p)}</strong>`;
+}
+
+function attachHover(f: Forecast) {
+  const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 8 });
+  const show = (e: maplibregl.MapMouseEvent) => {
+    const lines: string[] = [];
+    const risk = riskAt(f, e.lngLat.lng, e.lngLat.lat);
+    if (risk) lines.push(risk);
+    const visible = map.getLayoutProperty("fires", "visibility") !== "none";
+    const fire = visible ? map.queryRenderedFeatures(e.point, { layers: ["fires"] })[0] : undefined;
+    if (fire) {
+      const p = fire.properties as { date: string; detections: number; province: string };
+      const n = Number(p.detections);
+      lines.push(`Hotspot seen ${dayLong(p.date)}: ${n} detection${n === 1 ? "" : "s"}, ${p.province}`);
+    }
+    map.getCanvas().style.cursor = fire ? "pointer" : "";
+    if (lines.length) popup.setLngLat(e.lngLat).setHTML(lines.join("<br>")).addTo(map);
+    else popup.remove();
+  };
+  map.on("mousemove", show);
+  map.on("click", show); // touch screens have no hover
+  map.getCanvas().addEventListener("mouseleave", () => popup.remove());
+}
+
 
 // ------------------------------------------------------------------ panel + day strip
 
@@ -243,9 +274,14 @@ async function main() {
     ]);
     await mapReady;
     addForecastLayers(forecast, observed);
+    fetch(`${DATA}/probs.bin`, { cache: "no-cache" })
+      .then((r) => (r.ok ? r.arrayBuffer() : null))
+      .then((buf) => (probs = buf ? new Uint8Array(buf) : null))
+      .catch(() => (probs = null));
     let current = 1;
     const pick = (lead: number) => {
       current = lead;
+      currentLead = lead;
       renderDay(forecast, lead);
     };
     buildStrip(forecast, pick);

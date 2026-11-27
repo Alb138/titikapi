@@ -79,7 +79,7 @@ def run(issue: dt.date, work: Path = WORK) -> dict:
     archive = live / "archive" / "forecasts"
     archive.mkdir(parents=True, exist_ok=True)
     publish.save_archive(probs, archive / f"{issue.date()}.npz")
-    scores = publish.score_archive(archive, fire, live / "scores.csv")
+    scores = publish.score_archive(archive, fire, live / "scores.csv", exclude=b.industrial)
     scores.to_csv(live / "scores.csv", index=False)
     publish.write_latest(live, b, issue, probs, fire, scores)
     fire.save(fire_path)

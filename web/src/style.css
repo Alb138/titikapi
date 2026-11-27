@@ -207,6 +207,12 @@ a:hover {
   transform: translateX(-100%);
 }
 
+.legend-note {
+  margin: -6px 0 14px;
+  font-size: 0.75rem;
+  color: var(--ink-2);
+}
+
 .toggle {
   display: flex;
   align-items: center;
