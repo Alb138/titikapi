@@ -29,7 +29,10 @@ ARRAY_FILES = (
 FINAL = "ens_mix"  # U-Net ensemble + LightGBM, chosen on validation
 
 
-def make_bundle(out: Path, unets=UNET_MEMBERS, lgbm: str = "lgbm") -> Path:
+def make_bundle(
+    out: Path, unets=UNET_MEMBERS, lgbm: str = "lgbm", ens_from=("ens_unet", FINAL)
+) -> Path:
+    """`ens_from`: the runs whose ensemble calibrations to ship as ens_unet and ens_mix."""
     from titikapi.config import RAW_DIR, SPLITS
     from titikapi.data import firms
     from titikapi.data.cube import load_fire_matrix, recent_fire
@@ -52,9 +55,12 @@ def make_bundle(out: Path, unets=UNET_MEMBERS, lgbm: str = "lgbm") -> Path:
     (models / "lgbm").mkdir()
     for f in [*(f"lead{d}.txt" for d in range(1, 8)), "calibration.json"]:
         shutil.copy(MODELS_DIR / lgbm / f, models / "lgbm")
-    for ens, members in (("ens_unet", list(unets)), (FINAL, ["ens_unet", "lgbm"])):
+    for ens, src, members in (
+        ("ens_unet", ens_from[0], list(unets)),
+        (FINAL, ens_from[1], ["ens_unet", "lgbm"]),
+    ):
         (models / ens).mkdir()
-        shutil.copy(MODELS_DIR / ens / "calibration.json", models / ens)
+        shutil.copy(MODELS_DIR / src / "calibration.json", models / ens)
         (models / ens / "members.txt").write_text("\n".join(members))
 
     # persistence (the scorecard's reference): P(fire at t+lead | state at t) from training days
