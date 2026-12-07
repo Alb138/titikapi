@@ -58,6 +58,12 @@ SPLITS = {
 # a folder with fire_on / fire_count / frp_log / days_since .npy files on the same time axis, and
 # TITIKAPI_TRAIN_START / TITIKAPI_DATA_END clamp the splits to the days that sensor covers.
 FIRE_ARRAYS = os.environ.get("TITIKAPI_FIRE_ARRAYS")
+# weather for the 7 days ahead as extra inputs: "" (off), "era5" (the observed weather: "perfect
+# prognosis", for training) or a directory with real IFS forecasts (ifs_future.npy, ifs_dates.npy)
+FUTURE_WEATHER = os.environ.get("TITIKAPI_FUTURE_WEATHER", "")
+if os.environ.get("TITIKAPI_TEST_RANGE"):  # "YYYY-MM-DD:YYYY-MM-DD", e.g. the IFS archive period
+    _a, _b = (dt.date.fromisoformat(x) for x in os.environ["TITIKAPI_TEST_RANGE"].split(":"))
+    SPLITS["test"] = (max(_a, SPLITS["test"][0]), min(_b, SPLITS["test"][1]))
 if os.environ.get("TITIKAPI_TRAIN_START"):
     _s = dt.date.fromisoformat(os.environ["TITIKAPI_TRAIN_START"])
     SPLITS["train"] = (max(_s, SPLITS["train"][0]), SPLITS["train"][1])

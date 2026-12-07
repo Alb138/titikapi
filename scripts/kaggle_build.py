@@ -40,7 +40,7 @@ def sh(*cmd, **kw):
     subprocess.run(list(map(str, cmd)), check=True, **kw)
 
 
-PIP = ("zarr>=3,<4", "xarray>=2025.1", "affine", "lightgbm")
+PIP = ("zarr>=3,<4", "xarray>=2025.1", "affine", "lightgbm", "ecmwf-opendata", "cfgrib", "eccodes")
 sh(sys.executable, "-m", "pip", "install", "-q", *PIP)
 zipfile.ZipFile(io.BytesIO(base64.b64decode(CODE_ZIP))).extractall(ROOT)
 
@@ -90,6 +90,9 @@ try:
 finally:  # keep whatever was produced, even after a failure
     if (ROOT / "models").exists():
         shutil.copytree(ROOT / "models", OUT / "models", dirs_exist_ok=True)
+    ifs = ROOT / "data" / "cube" / "ifs_future"
+    if (ifs / "ifs_future.npy").exists():
+        shutil.copytree(ifs, OUT / "ifs_future", dirs_exist_ok=True)
     (OUT / "reports").mkdir(exist_ok=True)
     for f in (ROOT / "reports").glob("*.csv"):
         if not f.name.startswith("baselines_"):

@@ -32,6 +32,7 @@ STATIC_VARS = ("peat_frac", "elev_mean", "elev_std", "treecover2000")
 # heavy right tails: log1p before standardising
 LOG_WEATHER = ("pr", "rain_7d", "rain_30d", "rain_60d", "rain_90d", "dmc", "dc", "bui", "fwi")
 DAYS_SINCE_CAP = 255
+FUTURE_VARS = ("t2m", "rh", "wind", "pr")  # forecast-week weather inputs (config.FUTURE_WEATHER)
 
 
 def days_since_fire(on: np.ndarray, cap: int = DAYS_SINCE_CAP) -> np.ndarray:
@@ -215,6 +216,45 @@ def quiet_cells(a: Arrays, t: int, window: int = 14) -> np.ndarray:
     return g
 
 
+def future_channels() -> int:
+    from titikapi.config import FUTURE_WEATHER
+
+    return LEAD_DAYS * len(FUTURE_VARS) if FUTURE_WEATHER else 0
+
+
+_IFS_CACHE: dict = {}
+
+
+def _ifs_forecasts(path: str):
+    if path not in _IFS_CACHE:
+        d = Path(path)
+        dates = pd.DatetimeIndex(np.load(d / "ifs_dates.npy"))
+        _IFS_CACHE[path] = (dates, np.load(d / "ifs_future.npy", mmap_mode="r"))
+    return _IFS_CACHE[path]
+
+
+def weather_input(a: Arrays, t: int) -> np.ndarray:
+    """(Cw + future_channels(), lat, lon) float32: day-t weather, then (if enabled) FUTURE_VARS
+    for days t+1..t+7, lead-major. With an IFS directory, days from its first forecast on must
+    have a real forecast (never the observed weather); earlier days (training, validation) use
+    the observed ERA5 weather."""
+    from titikapi.config import FUTURE_WEATHER
+
+    w = np.asarray(a.weather[t], np.float32)
+    if not FUTURE_WEATHER:
+        return w
+    if FUTURE_WEATHER != "era5":
+        dates, fut = _ifs_forecasts(FUTURE_WEATHER)
+        k = dates.get_indexer([a.time[t]])[0]
+        if k >= 0:
+            return np.concatenate([w, np.asarray(fut[k], np.float32)])
+        if a.time[t] >= dates[0]:
+            raise KeyError(f"no IFS forecast issued {a.time[t].date()}")
+    ix = [WEATHER_VARS.index(v) for v in FUTURE_VARS]
+    f = np.asarray(a.weather[t + 1 : t + 1 + LEAD_DAYS][:, ix], np.float32)
+    return np.concatenate([w, f.reshape(-1, *w.shape[1:])])
+
+
 class FireDataset:
     """torch-style dataset of issue days -> (grid inputs, weather, targets, quiet mask, t).
 
@@ -246,7 +286,7 @@ class FireDataset:
         t = int(self.idx[i])
         return (
             grid_inputs(self.a, t),
-            np.asarray(self.a.weather[t], dtype=np.float32),
+            weather_input(self.a, t),
             targets(self.a, t),
             quiet_cells(self.a, t),
             t,

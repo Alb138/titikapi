@@ -14,7 +14,7 @@ from torch.utils.data import DataLoader
 
 from titikapi.config import LEAD_DAYS, ROOT
 from titikapi.grid import Grid
-from titikapi.models.dataset import ARRAYS_DIR, Arrays, FireDataset
+from titikapi.models.dataset import ARRAYS_DIR, Arrays, FireDataset, future_channels
 from titikapi.models.metrics import average_precision
 from titikapi.models.unet import FireUNet, weather_sampling_grid
 
@@ -43,7 +43,13 @@ def build_model(a: Arrays, cfg: TrainConfig) -> FireUNet:
     grid = Grid()
     sg = weather_sampling_grid(a.weather_lat, a.weather_lon, grid.lats, grid.lons)
     return FireUNet(
-        a.n_grid_channels, a.weather.shape[1], sg, LEAD_DAYS, cfg.base, cfg.depth, cfg.dropout
+        a.n_grid_channels,
+        a.weather.shape[1] + future_channels(),
+        sg,
+        LEAD_DAYS,
+        cfg.base,
+        cfg.depth,
+        cfg.dropout,
     )
 
 

@@ -363,6 +363,16 @@ def live_daily(args: argparse.Namespace) -> None:
         daily.push(issue)
 
 
+def build_ifs(args: argparse.Namespace) -> None:
+    from titikapi.data import ifs_archive
+    from titikapi.models.dataset import ARRAYS_DIR
+
+    from pathlib import Path
+
+    out = Path(args.out)
+    ifs_archive.build(args.start, args.end, ARRAYS_DIR, out, out / "grib", workers=args.workers)
+
+
 def live_replay(args: argparse.Namespace) -> None:
     """Backtest the deployed pipeline (NOAA-20 + IFS) over a past period."""
     import pandas as pd
@@ -535,6 +545,13 @@ def main() -> None:
     p.add_argument("--date", help="issue date YYYY-MM-DD (default: today, UTC)")
     p.add_argument("--local", action="store_true", help="use data/live as is; no Hugging Face")
     p.set_defaults(func=live_daily)
+
+    p = sub.add_parser("build-ifs", help="archived IFS forecasts -> forecast-week inputs")
+    p.add_argument("--start", default="2024-02-29")
+    p.add_argument("--end", default="2026-10-24")
+    p.add_argument("--out", default="data/cube/ifs_future")
+    p.add_argument("--workers", type=int, default=12)
+    p.set_defaults(func=build_ifs)
 
     p = sub.add_parser("live-replay", help="backtest the deployed pipeline over a past period")
     p.add_argument("--start", default="2026-08-01")

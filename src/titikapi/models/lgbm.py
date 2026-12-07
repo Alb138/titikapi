@@ -12,9 +12,16 @@ import torch
 import torch.nn.functional as F
 from scipy.ndimage import uniform_filter
 
-from titikapi.config import FIRE_HISTORY_DAYS, LEAD_DAYS
+from titikapi.config import FIRE_HISTORY_DAYS, FUTURE_WEATHER, LEAD_DAYS
 from titikapi.grid import Grid
-from titikapi.models.dataset import STATIC_VARS, WEATHER_VARS, Arrays, grid_inputs
+from titikapi.models.dataset import (
+    FUTURE_VARS,
+    STATIC_VARS,
+    WEATHER_VARS,
+    Arrays,
+    grid_inputs,
+    weather_input,
+)
 from titikapi.models.unet import weather_sampling_grid
 
 H = FIRE_HISTORY_DAYS
@@ -31,6 +38,8 @@ FEATURES = [
     "nb5_frp_today",
     *WEATHER_VARS,
 ]
+if FUTURE_WEATHER:  # forecast-week weather, lead-major as in dataset.weather_input
+    FEATURES += [f"{v}_day{k}" for k in range(1, LEAD_DAYS + 1) for v in FUTURE_VARS]
 
 # Slow learning rate + strong regularisation. Every model grows the full number of trees and keeps
 # the count with the best validation AP (as the U-Net keeps its best epoch). Patience-based early
@@ -69,7 +78,7 @@ class FeatureBuilder:
 
     def day(self, t: int) -> np.ndarray:
         """(N land cells, len(FEATURES)) float32 for issue day t (data up to day t only)."""
-        return self.from_inputs(grid_inputs(self.a, t), self.a.weather[t])
+        return self.from_inputs(grid_inputs(self.a, t), weather_input(self.a, t))
 
     def from_inputs(self, g: np.ndarray, w: np.ndarray) -> np.ndarray:
         """Features from the U-Net's own inputs: grid channels `g` and native weather `w`."""
