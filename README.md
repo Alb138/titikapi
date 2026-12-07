@@ -19,11 +19,16 @@ The final model was picked *before* looking at the test set (best validation sco
 
 | Model | PR-AUC, day 1 | PR-AUC, day 7 | Riskiest 5% of the map catches… (day 1) | …new fires, day 1 / day 7 |
 |---|---|---|---|---|
-| Climatology (cell's historical fire rate for the month) | 0.113 | 0.113 | 25% | 12% / 14% |
-| Persistence (carry today's fire state forward) | 0.259 | 0.170 | 37% | 2% / 3% |
-| LightGBM, 42 per-cell features | 0.359 | 0.232 | 42% | 14% / 12% |
-| U-Net ensemble | 0.358 | **0.247** | 42% | **15% / 14%** |
-| **Final model** (U-Net ensemble + LightGBM) | **0.365** | 0.244 | **43%** | **15%** / 13% |
+| Climatology (cell's historical fire rate for the month) | 0.110 | 0.109 | 25% | 12% / 14% |
+| Persistence (carry today's fire state forward) | 0.258 | 0.167 | 37% | 2% / 3% |
+| LightGBM, 42 per-cell features | 0.358 | 0.230 | 42% | 14% / 12% |
+| U-Net ensemble | 0.356 | **0.244** | 42% | **16% / 15%** |
+| **Final model** (U-Net ensemble + LightGBM) | **0.363** | 0.242 | 42% | 15% / 14% |
+
+Labels exclude **persistent industrial heat** (gas flares, coal mines, smelters: ~550 m spots that
+show up in 9+ calendar months and 24+ months overall; 976 of them). FIRMS labels many of these as
+vegetation fires, and they are easy, repeated "hits" that inflated the first version's scores by
+~0.002 PR-AUC. The 68 grid cells dominated by them are greyed out on the map.
 
 *New fires* are fires in cells with no fire in the previous 14 days; persistence cannot predict them.
 
@@ -50,8 +55,8 @@ satellites carrying the same instrument ~50 minutes apart agree on only 27–52%
    smaller U-Net scores the same. The limit is the information in the inputs, not model size.
 5. **New fires a week ahead are only marginally predictable** from weather and fire history
    (U-Net 14.3% vs climatology 13.9%). Most are set by people clearing land.
-6. **The probabilities are calibrated** (recalibrated on the validation years), with slight
-   under-forecasting at low probabilities in the fire-heavy test years.
+6. **The probabilities are calibrated** (recalibrated on the validation years), with
+   under-forecasting in fire-heavy seasons, which the live system now corrects (below).
 
 ![New fires by lead day](docs/figures/res_new_fires_by_lead.png)
 
@@ -80,8 +85,14 @@ day through the 2026 El Niño fire season (1 Aug – 24 Oct, 85 forecasts) using
 Real-time weather costs nothing measurable. One honest finding: about 8% of land cells burned per
 day in that season, far more than in the wet 2021–22 years used for calibration, so **probabilities
 were conservative** (forecasts averaging 50% verified 60% of the time at day 1). The ranking was
-unaffected. Following the project's rule of no tuning on test data, this is reported rather than
-patched. The live scorecard tracks calibration so a season-aware fix can be judged on new data.
+unaffected.
+
+**Season-aware calibration.** The live system refits the calibration every day on the last 60 days
+of forecasts whose outcomes are known (never looking ahead; it waits for 14 settled days before
+replacing the fixed calibration). On the test years, for cells forecast at 30%+, the fixed
+calibration said 47% when 58% burned; rolling calibration says 49% when 50% burned. Rankings are
+unchanged by design. Because the problem was found on test data, the real verdict comes from live
+forecasts: the archive keeps both versions and the scorecard compares their Brier scores.
 
 ### The satellite retired mid-project
 
@@ -89,8 +100,18 @@ The training labels come from VIIRS on **Suomi NPP**, which stopped delivering d
 **2 November 2026**. NOAA-20 carries the same instrument. Over 2019–2025 it sees a similar amount of
 fire (1–16% more, by year), but the two agree on only 27–52% of individual fire cell-days.
 Re-scoring the trained models with NOAA-20 fire history as input *and* NOAA-20 fires as the target
-(2023–25) costs **~5% PR-AUC at day 1 and ~0% at day 7**, so the live system switches to NOAA-20
-without retraining (`titikapi sensor-transfer`, `reports/sensor_transfer.csv`).
+(2023–25) costs **~5% PR-AUC at day 1 and ~0% at day 7** (`titikapi sensor-transfer`).
+
+The live models are then **fine-tuned on NOAA-20** (2019–20, low learning rate) and recalibrated
+on NOAA-20 2021–22. The gain is small but consistent, largest on new fires a week ahead:
+
+| NOAA-20, test 2023–25 | PR-AUC day 1 / 7 | New fires PR-AUC day 1 / 7 | Riskiest 5% catches, day 7 |
+|---|---|---|---|
+| Trained on S-NPP only | 0.237 / 0.130 | 0.053 / 0.049 | 34.0% |
+| **Fine-tuned on NOAA-20** (live) | **0.239 / 0.135** | **0.055 / 0.056** | **34.6%** |
+
+Validation improved only marginally and peaked after one epoch: the models already transfer well,
+so a light touch is all that helps.
 
 ## How it works
 
@@ -110,8 +131,7 @@ calibration).
 ## Limitations
 
 * **Imperfect labels:** VIIRS misses fires under cloud and between overpasses.
-* **Conservative probabilities in extreme seasons:** calibration comes from wet 2021–22; ranking
-  is unaffected (see *Validated as deployed*).
+* **Calibration needs a few weeks of live outcomes** before the rolling refit takes over.
 * **Near-real-time fire data has no fire-type flag** (Aug–Oct 2026 S-NPP labels; all live NOAA-20
   inputs). Detections at locations the science-quality record flags as gas flares, volcanoes or
   offshore platforms are removed. On held-out 2025 data that filter catches 97% of those and
