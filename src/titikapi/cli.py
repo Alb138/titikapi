@@ -343,12 +343,19 @@ def live_bootstrap(args: argparse.Namespace) -> None:
     daily.bootstrap(dt.date.fromisoformat(args.weather_through), push_bundle=args.push)
 
 
+IFS_READY_HOURS = 9
+
+
 def live_daily(args: argparse.Namespace) -> None:
     import datetime as dt
 
     from titikapi.live import daily
 
-    issue = dt.date.fromisoformat(args.date) if args.date else dt.datetime.now(dt.UTC).date()
+    if args.date:
+        issue = dt.date.fromisoformat(args.date)
+    else:  # IFS 00Z open data is complete by ~08 UTC; a run delayed past midnight UTC
+        # (GitHub's cron can lag by hours) issues for the previous day instead of failing
+        issue = (dt.datetime.now(dt.UTC) - dt.timedelta(hours=IFS_READY_HOURS)).date()
     if not args.local:
         daily.pull()
     daily.run(issue)
