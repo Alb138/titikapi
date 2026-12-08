@@ -72,6 +72,10 @@ for f in glob.glob("/kaggle/input/**/fire_on.npy", recursive=True):
     if not (Path(f).parent / "weather.npy").exists():
         shutil.copytree(Path(f).parent, cube / "arrays_noaa20", dirs_exist_ok=True)
 
+# archived IFS forecast-week inputs from an attached build-ifs run
+for f in glob.glob("/kaggle/input/**/ifs_future/ifs_future.npy", recursive=True):
+    shutil.copytree(Path(f).parent, cube / "ifs_future", dirs_exist_ok=True)
+
 if shutil.which("nvidia-smi"):
     sh("nvidia-smi")
 env = dict(os.environ, PYTHONPATH=str(ROOT / "src"), PYTHONUNBUFFERED="1")

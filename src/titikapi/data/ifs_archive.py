@@ -21,7 +21,7 @@ from titikapi.config import LEAD_DAYS
 from titikapi.data.features import relative_humidity
 from titikapi.models.dataset import FUTURE_VARS, LOG_WEATHER
 
-FIRST_DAY = "2024-02-29"  # first 0.25 deg open-data forecast in the archive
+FIRST_DAY = "2024-03-06"  # first 0.25 deg open-data run with 2 m dewpoint (from 2024-02-29 without)
 STEPS = [6 + 24 * k for k in range(LEAD_DAYS + 1)]  # 06 UTC of the issue day .. day 7
 PARAMS = ["2t", "2d", "10u", "10v", "tp"]
 SOURCES = ("google", "aws")

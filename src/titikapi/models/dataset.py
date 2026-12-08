@@ -248,7 +248,9 @@ def weather_input(a: Arrays, t: int) -> np.ndarray:
         k = dates.get_indexer([a.time[t]])[0]
         if k >= 0:
             return np.concatenate([w, np.asarray(fut[k], np.float32)])
-        if a.time[t] >= dates[0]:
+        from titikapi.config import SPLITS
+
+        if a.time[t] >= min(dates[0], pd.Timestamp(SPLITS["test"][0])):
             raise KeyError(f"no IFS forecast issued {a.time[t].date()}")
     ix = [WEATHER_VARS.index(v) for v in FUTURE_VARS]
     f = np.asarray(a.weather[t + 1 : t + 1 + LEAD_DAYS][:, ix], np.float32)

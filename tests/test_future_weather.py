@@ -41,8 +41,12 @@ def test_ifs_mode_uses_forecasts_and_refuses_observed_weather(monkeypatch, tmp_p
     np.save(tmp_path / "ifs_future.npy", fut)
     np.save(tmp_path / "ifs_dates.npy", dates.values)
     monkeypatch.setattr(config, "FUTURE_WEATHER", str(tmp_path))
+    monkeypatch.setitem(config.SPLITS, "test", (a.time[25].date(), a.time[-1].date()))
     C = len(WEATHER_VARS)
     assert (weather_input(a, 16)[C:] == 7).all()  # a real forecast
     assert not (weather_input(a, 5)[C:] == 7).all()  # before the archive: observed (training)
     with pytest.raises(KeyError):
         weather_input(a, 22)  # after the archive starts, a missing forecast is an error
+    monkeypatch.setitem(config.SPLITS, "test", (a.time[3].date(), a.time[-1].date()))
+    with pytest.raises(KeyError):
+        weather_input(a, 5)  # a test day is never given observed weather

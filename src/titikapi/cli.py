@@ -547,7 +547,7 @@ def main() -> None:
     p.set_defaults(func=live_daily)
 
     p = sub.add_parser("build-ifs", help="archived IFS forecasts -> forecast-week inputs")
-    p.add_argument("--start", default="2024-02-29")
+    p.add_argument("--start", default="2024-03-06")
     p.add_argument("--end", default="2026-10-24")
     p.add_argument("--out", default="data/cube/ifs_future")
     p.add_argument("--workers", type=int, default=12)
