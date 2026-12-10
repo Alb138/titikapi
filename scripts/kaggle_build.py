@@ -60,6 +60,14 @@ if fire:
 else:
     shutil.unpack_archive(glob.glob("/kaggle/input/**/cube_extra.zip", recursive=True)[0], cube)
 
+print("inputs:", sorted(str(p) for p in Path("/kaggle/input").glob("*/*"))[:40], flush=True)
+# trained models uploaded as a dataset of flat files named <model>__<file>
+for f in glob.glob("/kaggle/input/**/*__*", recursive=True):
+    model, name = Path(f).name.split("__", 1)
+    (ROOT / "models" / model).mkdir(parents=True, exist_ok=True)
+    shutil.copy(f, ROOT / "models" / model / name)
+    print("attached file", model, name, flush=True)
+
 # trained models from attached kernel outputs (e.g. to re-score them on new data)
 for marker in glob.glob("/kaggle/input/**/models/*/calibration.json", recursive=True):
     model_dir = Path(marker).parent
