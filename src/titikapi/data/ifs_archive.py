@@ -27,7 +27,7 @@ PARAMS = ["2t", "2d", "10u", "10v", "tp"]
 SOURCES = ("google", "aws")
 
 
-def fetch(day: pd.Timestamp, workdir: Path) -> Path | None:
+def fetch(day: pd.Timestamp, workdir: Path, sources=SOURCES) -> Path | None:
     """One day's 00 UTC run (the fields and steps needed only); None if no mirror has it."""
     from ecmwf.opendata import Client
 
@@ -35,7 +35,7 @@ def fetch(day: pd.Timestamp, workdir: Path) -> Path | None:
     if path.exists():
         return path
     tmp = path.with_suffix(".part")
-    for source in SOURCES:
+    for source in sources:
         try:
             Client(source=source, model="ifs", resol="0p25", maximum_retries=3, retry_after=20)\
                 .retrieve(target=str(tmp), date=str(day.date()), time=0, type="fc",
@@ -77,6 +77,20 @@ def features(path: Path, lat: np.ndarray, lon: np.ndarray, stats: dict) -> np.nd
             mu, sd = stats[v]
             out.append((a - mu) / sd)
     return np.stack(out).astype(np.float16)
+
+
+def forecast_week(day, lat, lon, stats: dict, workdir: Path) -> np.ndarray:
+    """The live job's forecast-week inputs: the issue day's 00 UTC run, as `features`."""
+    from titikapi.live.state import IFS_SOURCES
+
+    workdir.mkdir(parents=True, exist_ok=True)
+    path = fetch(pd.Timestamp(day), workdir, IFS_SOURCES)
+    if path is None:
+        raise RuntimeError(f"no IFS forecast issued {pd.Timestamp(day).date()} on any mirror")
+    try:
+        return features(path, lat, lon, stats)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 def build(start, end, arrays: Path, out: Path, workdir: Path, workers: int = 12) -> None:

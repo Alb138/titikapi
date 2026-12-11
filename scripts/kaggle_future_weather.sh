@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 E="TITIKAPI_FUTURE_WEATHER=era5"
 I="TITIKAPI_FUTURE_WEATHER=data/cube/ifs_future"
-declare -A P=([24]="TITIKAPI_TEST_RANGE=2024-03-01:2024-12-31" [25]="TITIKAPI_TEST_RANGE=2025-01-01:2026-10-24")
+declare -A P=([24]="TITIKAPI_TEST_RANGE=2024-03-06:2024-12-31" [25]="TITIKAPI_TEST_RANGE=2025-01-01:2026-10-24")
 UNETS=(unet_reg unet_crop unet_crop16)
 declare -A ARCH=([unet_reg]="" [unet_crop]="--crop 128" [unet_crop16]="--crop 128 --base 16")
 declare -A EPOCHS=([unet_reg]=12 [unet_crop]=16 [unet_crop16]=16)

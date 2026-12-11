@@ -121,9 +121,14 @@ def run(start, end, b: Bundle, work: Path, live_fire: FireState | None):
     parts = {"ens_unet": [], "lgbm": []}
     for i, day in enumerate(days):
         fw = _window(fire, day)
+        future = None
+        if b.meta.get("future_channels"):
+            from titikapi.data.ifs_archive import forecast_week
+
+            future = forecast_week(day, b.weather_lat, b.weather_lon, b.stats, work / "ifs")
         for scen, feats in (("live", ws.feats), ("noaa20_era5", era)):
             w = WeatherState(raw=None, fwi={}, feats=feats.sel(time=slice(None, day)))
-            out = forecast(b, live_arrays(b, fw, w, float(oni[i])))
+            out = forecast(b, live_arrays(b, fw, w, float(oni[i])), future)
             p[scen].append(out[FINAL])
             if scen == "live":
                 p["persistence_noaa20"].append(out["persistence"])

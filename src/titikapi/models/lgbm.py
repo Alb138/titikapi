@@ -38,8 +38,9 @@ FEATURES = [
     "nb5_frp_today",
     *WEATHER_VARS,
 ]
+FUTURE_FEATURES = [f"{v}_day{k}" for k in range(1, LEAD_DAYS + 1) for v in FUTURE_VARS]
 if FUTURE_WEATHER:  # forecast-week weather, lead-major as in dataset.weather_input
-    FEATURES += [f"{v}_day{k}" for k in range(1, LEAD_DAYS + 1) for v in FUTURE_VARS]
+    FEATURES += FUTURE_FEATURES
 
 # Slow learning rate + strong regularisation. Every model grows the full number of trees and keeps
 # the count with the best validation AP (as the U-Net keeps its best epoch). Patience-based early
@@ -91,7 +92,7 @@ class FeatureBuilder:
         cols += [_box_sum(week, s) for s in NEIGHBOURHOODS]
         cols.append(_box_sum(g[H + 1], 5))
         cols += list(self.weather(w))
-        assert len(cols) == len(FEATURES)
+        assert len(cols) - len(FEATURES) in (0, 0 if FUTURE_WEATHER else len(FUTURE_FEATURES))
         m = self.a.mask
         return np.stack([c[m] for c in cols], axis=1).astype(np.float32)
 

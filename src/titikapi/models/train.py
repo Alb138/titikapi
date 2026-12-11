@@ -39,12 +39,13 @@ class TrainConfig:
     init: str = ""  # fine-tune: start from models/<init>/best.pt
 
 
-def build_model(a: Arrays, cfg: TrainConfig) -> FireUNet:
+def build_model(a: Arrays, cfg: TrainConfig, future: int | None = None) -> FireUNet:
+    """`future`: forecast-week weather channels (default: from TITIKAPI_FUTURE_WEATHER)."""
     grid = Grid()
     sg = weather_sampling_grid(a.weather_lat, a.weather_lon, grid.lats, grid.lons)
     return FireUNet(
         a.n_grid_channels,
-        a.weather.shape[1] + future_channels(),
+        a.weather.shape[1] + (future_channels() if future is None else future),
         sg,
         LEAD_DAYS,
         cfg.base,

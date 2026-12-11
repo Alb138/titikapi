@@ -74,14 +74,22 @@ def run(issue: dt.date, work: Path = WORK) -> dict:
     weather = WeatherState.load(state / "weather.nc")
     weather = update_weather(weather, issue, b.weather_lat, b.weather_lon, work / "ifs")
 
+    future = None
+    if b.meta.get("future_channels"):
+        from titikapi.data.ifs_archive import forecast_week
+
+        future = forecast_week(issue, b.weather_lat, b.weather_lon, b.stats, work / "ifs")
     a = live_arrays(b, fire, weather, oni_for(issue))
-    probs = forecast(b, a)
+    probs = forecast(b, a, future)
     archive = live / "archive" / "forecasts"
     archive.mkdir(parents=True, exist_ok=True)
     probs["static"] = probs[FINAL].copy()
-    probs[FINAL], params = publish.recalibrate(probs["static"], archive, fire, issue, b.industrial)
+    version = b.meta.get("model_version", "")
+    probs[FINAL], params = publish.recalibrate(
+        probs["static"], archive, fire, issue, b.industrial, version
+    )
     print(f"rolling calibration (a, b) day 1 / day 7: {params[0].round(3)} / {params[-1].round(3)}")
-    publish.save_archive(probs, archive / f"{issue.date()}.npz")
+    publish.save_archive(probs, archive / f"{issue.date()}.npz", version)
     scores = publish.score_archive(archive, fire, live / "scores.csv", exclude=b.industrial)
     scores.to_csv(live / "scores.csv", index=False)
     publish.write_latest(live, b, issue, probs, fire, scores)

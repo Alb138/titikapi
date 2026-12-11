@@ -83,3 +83,18 @@ def test_score_archive_accepts_an_empty_scores_file(tmp_path):
     csv = tmp_path / "scores.csv"
     pd.DataFrame().to_csv(csv, index=False)  # what the first runs leave behind
     assert score_archive(tmp_path / "forecasts", fire, csv).empty
+
+
+def test_rolling_calibration_uses_only_the_live_models_own_forecasts(tmp_path):
+    from titikapi.live.publish import recalibrate, save_archive
+
+    fire = _fire(60)
+    issue = fire.dates[-1]
+    p = np.full((7, 50), 0.5, np.float32)  # badly calibrated: fires are ~10%
+    for day in fire.dates[:-1]:
+        save_archive({"ens_mix": p, "persistence": p}, tmp_path / f"{day.date()}.npz", "old")
+    none = np.zeros(50, bool)
+    _, own = recalibrate(p, tmp_path, fire, issue, none, model="old")
+    out, other = recalibrate(p, tmp_path, fire, issue, none, model="new")
+    assert np.isfinite(own[0]).all()  # refitted on the same model's history
+    assert np.isnan(other).all() and np.array_equal(out, p)  # a new model starts from static

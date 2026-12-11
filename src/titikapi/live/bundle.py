@@ -30,14 +30,20 @@ FINAL = "ens_mix"  # U-Net ensemble + LightGBM, chosen on validation
 
 
 def make_bundle(
-    out: Path, unets=UNET_MEMBERS, lgbm: str = "lgbm", ens_from=("ens_unet", FINAL)
+    out: Path,
+    unets=UNET_MEMBERS,
+    lgbm: str = "lgbm",
+    ens_from=("ens_unet", FINAL),
+    future: bool = False,
+    version: str = "",
 ) -> Path:
-    """`ens_from`: the runs whose ensemble calibrations to ship as ens_unet and ens_mix."""
-    from titikapi.config import RAW_DIR, SPLITS
+    """`ens_from`: the runs whose ensemble calibrations to ship as ens_unet and ens_mix.
+    `future`: the models take the IFS forecast week as extra weather channels."""
+    from titikapi.config import LEAD_DAYS, RAW_DIR, SPLITS
     from titikapi.data import firms
     from titikapi.data.cube import load_fire_matrix, recent_fire
     from titikapi.models.baselines import Climatology, Persistence
-    from titikapi.models.dataset import ARRAYS_DIR
+    from titikapi.models.dataset import ARRAYS_DIR, FUTURE_VARS
     from titikapi.models.evaluate import issue_days
     from titikapi.models.train import MODELS_DIR
 
@@ -92,6 +98,8 @@ def make_bundle(
 
     meta = {
         "final_model": FINAL,
+        "model_version": version,
+        "future_channels": LEAD_DAYS * len(FUTURE_VARS) if future else 0,
         "unet_members": list(unets),
         "splits": SPLITS,
         "live_sensor": "VIIRS NOAA-20 (S-NPP, the training sensor, retired 2026-11-02)",

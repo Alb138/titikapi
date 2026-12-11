@@ -152,9 +152,10 @@ def observed_geojson(b: Bundle, fire: FireState, days: int = 3) -> dict:
     return {"type": "FeatureCollection", "features": feats}
 
 
-def save_archive(probs: dict, path: Path) -> None:
+def save_archive(probs: dict, path: Path, model: str = "") -> None:
     np.savez_compressed(
         path,
+        model=np.array(model),
         final=probs[FINAL].astype(np.float16),
         static=probs.get("static", probs[FINAL]).astype(np.float16),
         persistence=probs["persistence"].astype(np.float16),
@@ -164,10 +165,14 @@ def save_archive(probs: dict, path: Path) -> None:
 ROLLING_WINDOW = 60  # days of settled forecasts used to refit the calibration
 
 
-def recalibrate(p, archive: Path, fire: FireState, issue: pd.Timestamp, exclude: np.ndarray):
+def recalibrate(
+    p, archive: Path, fire: FireState, issue: pd.Timestamp, exclude: np.ndarray, model: str = ""
+):
     """Rolling recalibration of today's (7, N) statically calibrated probabilities, refitted on
     the settled outcomes of the last ROLLING_WINDOW days of archived forecasts. Monotone within
-    a day and lead, so rankings (PR-AUC, top-5%) are unchanged. Returns (probs, params)."""
+    a day and lead, so rankings (PR-AUC, top-5%) are unchanged. Only forecasts by the same
+    `model` (bundle version) count: another model's errors say nothing about this one's.
+    Returns (probs, params)."""
     from titikapi.models import calibration as rc
 
     pos = {d: i for i, d in enumerate(fire.dates)}
@@ -180,6 +185,8 @@ def recalibrate(p, archive: Path, fire: FireState, issue: pd.Timestamp, exclude:
         if day >= issue or day < issue - pd.Timedelta(days=ROLLING_WINDOW + LEAD_DAYS):
             continue
         z = np.load(path)
+        if (str(z["model"]) if "model" in z.files else "") != model:
+            continue
         static = z["static"] if "static" in z.files else z["final"]
         for lead in range(1, LEAD_DAYS + 1):
             target = day + pd.Timedelta(days=lead)

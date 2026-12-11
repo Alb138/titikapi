@@ -71,7 +71,7 @@ def _models(b: Bundle, a: Arrays) -> dict:
         nets = {}
         for m in b.meta["unet_members"]:
             cfg = TrainConfig(**json.loads((b.models / m / "config.json").read_text()))
-            net = build_model(a, cfg)
+            net = build_model(a, cfg, future=b.meta.get("future_channels", 0))
             state = torch.load(b.models / m / "best.pt", map_location="cpu", weights_only=True)
             net.load_state_dict(state)
             nets[m] = net.eval()
@@ -84,14 +84,20 @@ def _models(b: Bundle, a: Arrays) -> dict:
 
 
 @torch.no_grad()
-def forecast(b: Bundle, a: Arrays) -> dict[str, np.ndarray]:
-    """(7, N) probabilities for the last day of `a`: final model, its parts, and persistence."""
+def forecast(b: Bundle, a: Arrays, future: np.ndarray | None = None) -> dict[str, np.ndarray]:
+    """(7, N) probabilities for the last day of `a`: final model, its parts, and persistence.
+    `future`: the IFS forecast week (ifs_archive.forecast_week), if the bundle's models take it."""
     from titikapi.models.lgbm import FeatureBuilder
 
     models = _models(b, a)
     t = len(a.time) - 1
     x = grid_inputs(a, t)[None]
     w = np.asarray(a.weather[t : t + 1], np.float32)
+    n_future = b.meta.get("future_channels", 0)
+    if n_future:
+        if future is None or len(future) != n_future:
+            raise ValueError(f"this bundle's models need {n_future} forecast-week channels")
+        w = np.concatenate([w, np.asarray(future, np.float32)[None]], axis=1)
     mask = torch.from_numpy(np.array(a.mask))
     out = {}
     for m, net in models["unets"].items():
