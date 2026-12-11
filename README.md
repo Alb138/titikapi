@@ -2,7 +2,7 @@
 
 *Titik api* is Indonesian for "hotspot". TitikApi forecasts, for every ~11 km land cell in Sumatra
 and Kalimantan, the probability that a fire is detected there on each of the next 7 days, using
-public satellite fire detections, weather reanalysis and land-cover maps.
+public satellite fire detections, weather reanalysis, ECMWF weather forecasts and land-cover maps.
 
 Indonesia's peatland fires cause regional haze crises in El Niño years (2015, 2019, 2023, and
 again in 2026). Fire agencies patrol with limited people. The question this project answers is
@@ -53,8 +53,10 @@ satellites carrying the same instrument ~50 minutes apart agree on only 27–52%
 4. **Overfitting fixed, ceiling unchanged.** Random-crop augmentation and stronger regularisation
    stopped the U-Net from overfitting after 5 epochs, but did not raise its best score, and a 4×
    smaller U-Net scores the same. The limit is the information in the inputs, not model size.
-5. **New fires a week ahead are only marginally predictable** from weather and fire history
-   (U-Net 14.3% vs climatology 13.9%). Most are set by people clearing land.
+5. **New fires a week ahead are only marginally predictable** from past weather and fire history
+   (U-Net 14.3% vs climatology 13.9%). Most are set by people clearing land. **A weather forecast
+   for the week ahead is what moves this**: +38% PR-AUC on new fires at day 7 with real ECMWF
+   forecasts (below), the largest gain in the project.
 6. **The probabilities are calibrated** (recalibrated on the validation years), with
    under-forecasting in fire-heavy seasons, which the live system now corrects (below).
 
@@ -70,9 +72,35 @@ behind its edge at longer leads: weeks without rain make land burnable.
 
 ![Which inputs each model relies on](docs/figures/res_importance.png)
 
+### Forecast weather, tested on real forecasts
+
+The models above see weather only up to the issue day. Rain or a dry spell in the coming week
+should matter, but training on archived forecasts needs years of them. So the models are trained
+on the weather that **actually happened** in the following week (ERA5: "perfect prognosis", an
+upper bound), then tested on the **real ECMWF IFS forecasts available on each issue day** (00 UTC
+open data, archived since March 2024, processed exactly as the live job does). The gap between
+the two is the cost of forecast error. 2024 was used to decide; 2025–Oct 2026 was not looked at
+until then:
+
+| Final model, S-NPP, test 2025 – Oct 2026 | PR-AUC day 1 / 7 | New fires PR-AUC day 1 / 7 | Riskiest 5% catches, day 7 |
+|---|---|---|---|
+| No forecast weather | 0.417 / 0.313 | 0.053 / 0.066 | 33.0% |
+| **+ real ECMWF forecasts** | **0.434 / 0.347** | **0.067 / 0.091** | **34.8%** |
+| + the weather that happened (upper bound) | 0.434 / 0.367 | 0.064 / 0.108 | 36.7% |
+
+**60–80% of the possible gain survives forecast error**, and it grows with lead time, where
+today's weather says least. Fine-tuned on NOAA-20 (as below) and compared with the previous live
+models in the live setup (NOAA-20 fires, real ECMWF forecasts), on 2025, a quiet year in which the
+weather decides more:
+
+| NOAA-20 + ECMWF IFS, 2025 | PR-AUC day 1 / 7 | New fires PR-AUC day 1 / 7 | Riskiest 5% catches, day 7 |
+|---|---|---|---|
+| Previous live models | 0.183 / 0.073 | 0.067 / 0.066 | 33.2% |
+| **Live since 11 Dec 2026** | **0.212 / 0.134** | **0.086 / 0.111** | **36.7%** |
+
 ### Validated as deployed
 
-Live forecasts run on different inputs from the test: **NOAA-20** fire detections and **ECMWF IFS**
+(Replay of the previous live models, before forecast weather.) Live forecasts run on different inputs from the test: **NOAA-20** fire detections and **ECMWF IFS**
 real-time weather instead of ERA5 reanalysis. `titikapi live-replay` replays the deployed code day by
 day through the 2026 El Niño fire season (1 Aug – 24 Oct, 85 forecasts) using only those inputs:
 
@@ -118,7 +146,7 @@ so a light touch is all that helps.
 | | |
 |---|---|
 | **Target** | NASA FIRMS VIIRS 375 m active fires (nominal/high confidence, vegetation fires), on a 0.1° grid, by local solar day |
-| **Inputs at issue day *t*** | 14 days of fire history (+ counts, FRP, days since fire) · ERA5 weather at 13:00 WIB and noon-to-noon rain · Canadian Fire Weather Index codes (xclim) · 7–90-day rain memory · peat fraction (PEATMAP) · elevation (Copernicus DEM) · tree cover and *prior-year* forest loss (Hansen GFC) · fire climatology (training years only) · season · ENSO index lagged to what was known at *t* |
+| **Inputs at issue day *t*** | 14 days of fire history (+ counts, FRP, days since fire) · ERA5 weather at 13:00 WIB and noon-to-noon rain · ECMWF IFS forecast for days 1–7 (temperature, humidity, wind, rain; the weather that happened during training) · Canadian Fire Weather Index codes (xclim) · 7–90-day rain memory · peat fraction (PEATMAP) · elevation (Copernicus DEM) · tree cover and *prior-year* forest loss (Hansen GFC) · fire climatology (training years only) · season · ENSO index lagged to what was known at *t* |
 | **Models** | Persistence and climatology baselines · LightGBM, one model per lead day · U-Net (GroupNorm, depth 4) predicting 7 lead-day maps at once, weather resampled from 0.25° inside the network · ensembles of calibrated probabilities |
 | **Evaluation** | Train 2012–2020 · validate 2021–22 (early stopping, Platt calibration, model choice) · test 2023 – Oct 2026 · PR-AUC, Brier, top-5% coverage, reliability · all metrics also on new ignitions |
 | **Leakage guards** | Tests check that inputs at *t* use only data up to *t*, that forest loss only counts years before the issue year, and that climatology uses training days only |
@@ -136,8 +164,9 @@ calibration).
   inputs). Detections at locations the science-quality record flags as gas flares, volcanoes or
   offshore platforms are removed. On held-out 2025 data that filter catches 97% of those and
   wrongly drops 3% of vegetation fires.
-* **No weather forecasts yet:** inputs stop at the issue day. Adding forecast weather for days
-  1–7 is the obvious next experiment.
+* **Forecast-weather models learn from the weather that happened**, not from forecasts, and only
+  ~1.7 years of archived open-data forecasts exist to test them, so that test is shorter than the
+  main one. Training on archived forecasts (reforecasts) would close part of the remaining gap.
 * **Human ignitions** (land clearing) are not observed by any input.
 
 ## Reproduce
@@ -156,6 +185,8 @@ uv run titikapi evaluate-ensemble --name ens_unet --members unet_reg unet_crop u
 uv run titikapi evaluate-ensemble --name ens_mix --members ens_unet lgbm
 uv run titikapi sensor-transfer                   # S-NPP vs NOAA-20
 uv run titikapi explain                           # group permutation importance
+bash scripts/kaggle_future_weather.sh             # forecast-week models + test on archived IFS forecasts
+bash scripts/kaggle_fw_n20.sh                     # their NOAA-20 fine-tune (the live models)
 uv run titikapi live-bootstrap                    # model bundle + ERA5-seeded weather state
 uv run titikapi live-replay                       # backtest the deployed pipeline
 uv run titikapi live-daily --local                # one daily forecast (the GitHub Action runs this)

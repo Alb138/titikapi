@@ -166,7 +166,7 @@ function renderDay(f: Forecast, lead: number) {
   $("day-title").textContent = dayLong(L.date);
   $("day-sub").textContent =
     `Day ${lead} of 7. Forecast made ${dayLong(f.issue_date)} ` +
-    `from fires and weather up to that day.`;
+    `from fires up to that day and that day's weather forecast.`;
   $("expected").innerHTML =
     `About <strong>${fmtCells(L.expected_fire_cells)}</strong> of the region's 9,275 land cells ` +
     `are expected to have a satellite hotspot.`;
