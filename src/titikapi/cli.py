@@ -364,10 +364,10 @@ def live_daily(args: argparse.Namespace) -> None:
 
 
 def build_ifs(args: argparse.Namespace) -> None:
+    from pathlib import Path
+
     from titikapi.data import ifs_archive
     from titikapi.models.dataset import ARRAYS_DIR
-
-    from pathlib import Path
 
     out = Path(args.out)
     ifs_archive.build(args.start, args.end, ARRAYS_DIR, out, out / "grib", workers=args.workers)

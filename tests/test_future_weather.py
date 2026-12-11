@@ -9,7 +9,6 @@ from titikapi import config
 from titikapi.models import dataset
 from titikapi.models.dataset import FUTURE_VARS, WEATHER_VARS, weather_input
 
-
 N_WEATHER = len(WEATHER_VARS)
 
 
